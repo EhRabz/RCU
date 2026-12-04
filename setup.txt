@@ -1,0 +1,23 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>CardUploader setup</title><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>:root{--bg:#ececea;--p:#fff;--b:#a8a8a4;--t:#111}@media(prefers-color-scheme:dark){:root{--bg:#000;--p:#0b0b0b;--b:#444;--t:#eee}}
+body{margin:0;background:var(--bg);color:var(--t);font:17px system-ui,sans-serif;display:grid;place-items:center;min-height:100vh}
+.box{background:var(--p);border:1px solid var(--b);padding:2rem;max-width:520px;width:90%}h1{font-family:Cinzel,Georgia,serif;margin-top:0}
+button{font:inherit;padding:8px 18px;border:1px solid var(--t);background:var(--t);color:var(--bg);cursor:pointer}
+.bar{height:14px;border:1px solid var(--b);margin:1rem 0}.bar i{display:block;height:100%;width:0;background:var(--t)}.dim{opacity:.7;font-size:.9em}.err{color:#c33}</style></head><body><div class="box">
+<h1>CardUploader setup</h1>
+<p id="intro">CardUploader reads your card photos with a free AI model that runs entirely on this PC. First run needs to install <b>Ollama</b> and download the <b>card-reading model (about 6 GB)</b> into the CardUploader folder (<code>models</code>). This is a one-time step and needs internet.</p>
+<button id="go">Install now</button>
+<div id="prog" hidden><div id="msg"></div><div class="bar"><i id="fill"></i></div><div class="dim" id="pct"></div></div>
+<p class="err" id="err"></p></div>
+<script>
+const $=s=>document.querySelector(s);let started=false;
+async function go(){started=true;$("#go").hidden=true;$("#intro").hidden=true;$("#prog").hidden=false;$("#err").textContent="";await fetch("/api/setup/start")}
+$("#go").onclick=go;
+async function poll(){try{const s=await (await fetch("/api/setup/state")).json();fetch("/api/ping");
+ if(s.ready){$("#msg").textContent="Ready. Opening CardUploader…";$("#prog").hidden=false;$("#fill").style.width="100%";return location.replace("/")}
+ if(s.step==="working"){started=true;$("#go").hidden=true;$("#intro").hidden=true;$("#prog").hidden=false;$("#msg").textContent=s.msg;$("#fill").style.width=s.pct+"%";$("#pct").textContent=s.pct+"%"}
+ if(s.step==="error"){$("#err").textContent=s.error;$("#go").textContent="Retry";$("#go").hidden=false}
+}catch{}setTimeout(poll,800)}
+addEventListener("pagehide",()=>navigator.sendBeacon("/api/bye"));addEventListener("beforeunload",()=>navigator.sendBeacon("/api/bye"));
+poll();
+</script></body></html>

@@ -1,0 +1,109 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>CardUploader</title>
+<link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;700&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#ececea;--p:#fff;--b:#a8a8a4;--t:#111;color-scheme:light}
+@media(prefers-color-scheme:dark){:root{--bg:#000;--p:#0b0b0b;--b:#444;--t:#eee;color-scheme:dark}}
+*{box-sizing:border-box;border-radius:0}body{margin:0;background:var(--bg);color:var(--t);font:17px system-ui,sans-serif}
+main{max-width:100rem;margin:auto;padding:1.5rem 2rem}h1,h2{font-family:Cinzel,serif}
+nav button,button,select,input{font:inherit;min-height:36px;border:1px solid var(--b);background:var(--p);color:var(--t);padding:2px 10px;cursor:pointer}
+nav button.on{background:var(--t);color:var(--bg)}button.on{background:var(--t);color:var(--bg)}#drop{border:2px dashed var(--b);padding:2.5rem;text-align:center;margin:1rem 0}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:1rem}
+.card{background:var(--p);border:1px solid var(--b);padding:.8rem;display:flex;flex-direction:column;gap:.4rem}
+.card img{height:220px;object-fit:contain;background:#0001;cursor:zoom-in}.ph{display:flex;gap:4px}.ph img{width:50%}
+.dim{opacity:.7;font-size:.85em}#lb{position:fixed;inset:0;background:#000d;display:none;place-items:center;z-index:9}#lb img{max-height:95vh;max-width:95vw}
+</style></head><body><main>
+<h1>CardUploader</h1>
+<nav><button id="tu" class="on">Upload</button> <button id="ti">Inventory (0)</button> Currency <select id="cur"><option>CAD</option><option>USD</option><option>AUD</option><option>GBP</option></select></nav>
+<section id="upload">
+<div id="drop"><b>Drag and drop card photos anywhere on this page</b><br><span class="dim">Front then back, in order. Identification runs automatically.</span><br><span class="dim">or</span> <input id="file" type="file" accept="image/jpeg,image/png,image/webp" multiple></div>
+<div><select id="ag"><option value="">Game: auto</option><option>Pokémon</option><option>Riftbound</option><option>One Piece</option><option>Lorcana</option><option>Yu-Gi-Oh!</option><option>Magic: The Gathering</option></select> <input id="add" size="40" placeholder="Or add without photos: Charizard ex 199/165"> <button id="addb">Add</button> <span id="addmsg" class="dim"></span></div>
+<h2>Review queue</h2><div id="queue" class="grid"></div>
+</section>
+<section id="inv" hidden>
+<h2>Inventory</h2><div class="dim" id="stamp"></div>
+<div id="pills" style="display:flex;gap:6px;flex-wrap:wrap;margin:.6rem 0"></div>
+<div id="bar" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:.6rem 0">Sort <select id="sk" onchange="sk=this.value;drawInv()"><option value="new">Newest first</option><option value="old">Oldest first</option><option value="az">Name A–Z</option><option value="za">Name Z–A</option><option value="ph">Price: high to low</option><option value="pl">Price: low to high</option><option value="vh">Total value: high to low</option><option value="set">Set</option><option value="num">Card number</option><option value="game">Game</option><option value="cond">Condition (best first)</option><option value="qty">Quantity: most first</option></select> <button onclick="selAll()">Select all</button><button onclick="sel.clear();drawInv()">Deselect all</button><span id="sc" class="dim"></span>
+<button onclick="delSel()">Delete selected</button><button onclick="priceSel()">Update prices</button><button onclick="ebaySel()">Export eBay listings (CSV)</button></div><div id="total"></div><div id="cards" class="grid"></div>
+</section>
+</main><div id="lb" onclick="this.style.display='none'"><img></div>
+<script>
+const $=s=>document.querySelector(s),api=(u,o)=>fetch(u,o).then(r=>r.json());
+const post=(u,b)=>api(u,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(b||{})});
+const CONDS=["Near Mint","Lightly Played","Moderately Played","Heavily Played","Damaged"];
+let rates={CAD:1.4,USD:1},cards=[],q=[];
+const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const sym={CAD:"CA$",USD:"$",AUD:"A$",GBP:"£"};
+const money=u=>{if(u==null)return"no price";const c=$("#cur").value;return c==="USD"?`$${u.toFixed(2)} USD`:`${sym[c]}${(u*rates[c]).toFixed(2)} · $${u.toFixed(2)} USD`};
+document.addEventListener("click",e=>{if(e.target.matches("img[data-z]")){$("#lb img").src=e.target.src;$("#lb").style.display="grid"}});
+function tab(n){$("#upload").hidden=n!=="u";$("#inv").hidden=n!=="i";$("#tu").className=n==="u"?"on":"";$("#ti").className=n==="i"?"on":"";if(n==="i")openInv()}
+$("#tu").onclick=()=>tab("u");$("#ti").onclick=()=>tab("i");$("#cur").onchange=drawInv;
+async function upload(files){const f=new FormData();[...files].forEach(x=>f.append("f",x));await fetch("/api/upload",{method:"POST",body:f});loadQ()}
+$("#file").onchange=e=>upload(e.target.files);
+const imgs=fs=>[...fs].filter(f=>/^image\//.test(f.type)||/\.(jpe?g|png|webp)$/i.test(f.name));
+let dc=0;const hl=on=>$("#drop").style.background=on?"#8883":"";
+// Whole window is a drop target (stops the browser opening the image instead)
+addEventListener("dragover",e=>e.preventDefault());
+addEventListener("dragenter",e=>{e.preventDefault();dc++;hl(1)});
+addEventListener("dragleave",()=>{if(--dc<=0){dc=0;hl(0)}});
+addEventListener("drop",e=>{e.preventDefault();dc=0;hl(0);const f=imgs(e.dataTransfer.files);if(!f.length)return;tab("u");upload(f)});
+addEventListener("paste",e=>{const f=imgs(e.clipboardData.files);if(f.length)upload(f)});
+$("#addb").onclick=async()=>{$("#addmsg").textContent="Searching Collectr…";const r=await post("/api/add",{text:$("#add").value,game:$("#ag").value});$("#addmsg").textContent=r.error||`Added ${r.added}`;loadInv()};
+async function loadQ(){q=await api("/api/queue");$("#queue").innerHTML=q.map(e=>{
+ const c=e.candidates?JSON.parse(e.candidates):[];
+ return`<div class="card"><div class="ph"><img data-z src="/photo/queue/${e.id}/front?${Date.now()}">${e.hb?`<img data-z src="/photo/queue/${e.id}/back">`:""}</div>
+ <b>${esc(e.name)||"…"} ${esc(e.number)}</b><span class="dim">${e.status}${e.game?" · "+esc(e.game):""} ${esc(e.note)}</span>
+ ${c.length?`<select id="s${e.id}" onchange="pv(${e.id})">${c.map((r,i)=>`<option value="${i}" data-img="${img(r.id)}">${esc(r.name)} · ${esc(r.set)} · ${esc(r.number)} · ${esc(r.finish)} · $${r.price.toFixed(2)} USD</option>`).join("")}</select>
+ <img id="p${e.id}" data-z src="${img(c[0].id)}" style="height:200px"><button onclick="pick(${e.id},$('#s${e.id}').value)">Use this card</button>`:""}
+ ${e.status!=="processing"?`<input id="n${e.id}" value="${esc(e.name)}" placeholder="name"><input id="m${e.id}" value="${esc(e.number)}" placeholder="number">
+ <div><button onclick="fix(${e.id})">Fix &amp; rescan</button> <button onclick="act(${e.id},'rescan')">Rescan</button> <button onclick="act(${e.id},'swap')">Swap</button> <button onclick="act(${e.id},'delete')">Delete</button></div>`:""}</div>`}).join("");
+ if(q.some(e=>e.status==="processing"))setTimeout(loadQ,2500);loadInv()}
+const img=id=>`https://public.getcollectr.com/public-assets/products/product_${id}.jpg?optimizer=image&format=webp&width=400&quality=80`;
+const pv=id=>{const s=$("#s"+id);$("#p"+id).src=s.selectedOptions[0].dataset.img};
+const act=async(id,a)=>{await post(`/api/queue/${id}/${a}`);loadQ()};
+const pick=async(id,i)=>{await post(`/api/queue/${id}/pick`,{i:+i});loadQ()};
+const fix=async id=>{await post(`/api/queue/${id}/fix`,{name:$("#n"+id).value,number:$("#m"+id).value});loadQ()};
+async function loadInv(){cards=await api("/api/cards");drawInv()}
+const sel=new Set(),selIds=()=>[...sel].filter(id=>cards.some(c=>c.id===id));
+const tog=(id,on)=>{on?sel.add(id):sel.delete(id);drawInv()}; 
+const GAMES=["Pokémon","Riftbound","One Piece","Lorcana","Yu-Gi-Oh!","Magic: The Gathering"];let gf="all";
+let sk="new";
+const CO=["Near Mint","Lightly Played","Moderately Played","Heavily Played","Damaged"],nc=(a,b)=>String(a??"").localeCompare(String(b??""),undefined,{numeric:true,sensitivity:"base"});
+const pr=(c,f)=>c.price_usd==null?null:f(c); // priceless cards always sort last
+const byP=(f,d)=>(a,b)=>{const x=pr(a,f),y=pr(b,f);return x==null?(y==null?0:1):y==null?-1:d*(x-y)};
+const SORT={new:(a,b)=>b.id-a.id,old:(a,b)=>a.id-b.id,az:(a,b)=>nc(a.name,b.name)||nc(a.number,b.number),za:(a,b)=>nc(b.name,a.name),
+ ph:byP(c=>c.price_usd,-1),pl:byP(c=>c.price_usd,1),vh:byP(c=>c.price_usd*c.quantity,-1),set:(a,b)=>nc(a.set_name,b.set_name)||nc(a.number,b.number),
+ num:(a,b)=>nc(a.number,b.number)||nc(a.name,b.name),game:(a,b)=>nc(a.game||"~",b.game||"~")||nc(a.name,b.name),
+ cond:(a,b)=>CO.indexOf(a.condition)-CO.indexOf(b.condition)||nc(a.name,b.name),qty:(a,b)=>b.quantity-a.quantity};
+const view=()=>[...(gf==="all"?cards:cards.filter(c=>(c.game||"Other")===gf))].sort(SORT[sk]);
+const setGame=async(id,g)=>{await api("/api/cards/"+id,{method:"PATCH",headers:{"content-type":"application/json"},body:JSON.stringify({game:g})});loadInv()};
+const selAll=()=>{view().forEach(c=>sel.add(c.id));drawInv()};
+function pills(){const n=g=>cards.filter(c=>(c.game||"Other")===g).reduce((a,c)=>a+c.quantity,0);
+ const tabs=[["all","All cards",cards.reduce((a,c)=>a+c.quantity,0)],...GAMES.map(g=>[g,g,n(g)]).filter(([g,,k])=>k||!g.startsWith("Magic")),...(n("Other")?[["Other","Unassigned",n("Other")]]:[])];
+ $("#pills").innerHTML=tabs.map(([g,l,k])=>`<button class="${gf===g?"on":""}" onclick="gf='${g}';drawInv()">${l} (${k})</button>`).join("")}
+async function delSel(){const ids=selIds();if(!ids.length||!confirm(`Delete ${ids.length} card(s) and their photos?`))return;for(const id of ids){await api("/api/cards/"+id,{method:"DELETE"});sel.delete(id)}loadInv()}
+async function priceSel(){const ids=selIds();if(!ids.length)return;$("#stamp").textContent=`Updating ${ids.length} price(s) from Collectr…`;const r=await post("/api/refresh",{ids});await loadInv();$("#stamp").textContent="Prices last updated "+new Date(r.at).toLocaleString()}
+// eBay: title fitted to 80 (drop game, then condition, then cut at a word), CAD rounded once at the end
+const ETXT="You are buying the exact card pictured — the photos in this listing are scans of this card (front and back). Some scans may show scan lines — those are in the picture only, not on the card itself.";
+function etitle(c){const p=(g,k)=>[c.name,c.set_name,c.number&&"#"+c.number,c.variant!=="Normal"&&c.variant,k&&c.condition,g&&c.game].filter(Boolean).join(" ");
+ for(const [g,k] of [[1,1],[0,1],[0,0]]){const t=p(g,k);if(t.length<=80)return t}
+ const t=p(0,0).slice(0,81);return t.slice(0,t.lastIndexOf(" ")>0?t.lastIndexOf(" "):80).trim()}
+function ebaySel(){const cs=cards.filter(c=>sel.has(c.id)&&c.price_usd!=null);const skipped=selIds().length-cs.length;if(!cs.length)return alert("Select cards that have a price.");
+ const q=v=>`"${String(v).replace(/"/g,'""')}"`;
+ const rows=[["Title","Description","Price CAD","Condition","Quantity"],...cs.map(c=>[etitle(c),`${c.name} — ${c.set_name} #${c.number} — ${c.variant} — ${c.condition}. ${ETXT}`,Math.round(c.price_usd*rates.CAD),c.condition,c.quantity])];
+ const a=document.createElement("a");a.href=URL.createObjectURL(new Blob(["\ufeff"+rows.map(r=>r.map(q).join(",")).join("\n")],{type:"text/csv"}));a.download="ebay-listings.csv";a.click();
+ if(skipped)alert(skipped+" selected card(s) had no price and were skipped.")}
+function drawInv(){pills();const vc=view();$("#sc").textContent=`${selIds().length} selected`;$("#ti").textContent=`Inventory (${cards.reduce((a,c)=>a+c.quantity,0)})`;
+ $("#total").textContent="Collection value: "+money(vc.reduce((a,c)=>a+(c.price_usd||0)*c.quantity,0));
+ $("#cards").innerHTML=vc.map(c=>`<div class="card" style="${sel.has(c.id)?"outline:2px solid var(--t)":""}"><label><input type="checkbox" ${sel.has(c.id)?"checked":""} onchange="tog(${c.id},this.checked)"> Select</label><div class="ph">${c.hf?`<img data-z src="/photo/cards/${c.id}/front">`:""}${c.hb?`<img data-z src="/photo/cards/${c.id}/back">`:""}</div>
+ <b>${esc(c.name)}</b><span class="dim">${esc(c.set_name)} · ${esc(c.number)} · ${esc(c.variant)}</span>
+ <div>${money(c.price_usd)} ${c.collectr_url?`<a href="${esc(c.collectr_url)}" target="_blank" rel="noopener" title="Open on Collectr">↗</a>`:""}</div>
+ <div class="dim">${c.condition!=="Near Mint"?"Near Mint market: "+money(c.nm_price):""}</div>
+ <div><select onchange="cond(${c.id},this.value)">${CONDS.map(x=>`<option${x===c.condition?" selected":""}>${x}</option>`).join("")}</select>
+ <select onchange="setGame(${c.id},this.value)"><option value="">Unassigned</option>${GAMES.map(g=>`<option${g===c.game?" selected":""}>${g}</option>`).join("")}</select> Qty <input type="number" min="1" value="${c.quantity}" style="width:60px" onchange="qty(${c.id},this.value)"> <button onclick="del(${c.id})">Delete</button></div></div>`).join("")}
+const cond=async(id,v)=>{await api("/api/cards/"+id,{method:"PATCH",headers:{"content-type":"application/json"},body:JSON.stringify({condition:v})});loadInv()};
+const qty=async(id,v)=>{await api("/api/cards/"+id,{method:"PATCH",headers:{"content-type":"application/json"},body:JSON.stringify({quantity:v})});loadInv()};
+const del=async id=>{if(confirm("Delete this card and its photos?")){await api("/api/cards/"+id,{method:"DELETE"});loadInv()}};
+async function openInv(){$("#inv").hidden=false;await loadInv();$("#stamp").textContent="Updating prices from Collectr…";const r=await post("/api/refresh");await loadInv();$("#stamp").textContent="Prices last updated "+new Date(r.at).toLocaleString()}
+const ping=()=>fetch("/api/ping").catch(()=>{});ping();setInterval(ping,5000);addEventListener("pagehide",()=>navigator.sendBeacon("/api/bye"));addEventListener("beforeunload",()=>navigator.sendBeacon("/api/bye"));
+api("/api/rates").then(r=>rates=r);loadQ();
+</script></body></html>

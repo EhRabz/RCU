@@ -1,0 +1,13 @@
+name: Build exe
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - run: bun build main.ts --compile --windows-hide-console --windows-icon=icon.ico --windows-title=CardUploader --windows-description=CardUploader --outfile CardUploader.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CardUploader
+          path: CardUploader.exe
