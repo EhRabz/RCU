@@ -124,11 +124,31 @@ let ollamaProc: any = null, installedNow = false;
 const hide = { stdout: "ignore", stderr: "ignore", windowsHide: true } as const;
 const killByName = () => { if (process.platform === "win32") for (const n of ["ollama app.exe", "ollama.exe"]) try { Bun.spawn(["taskkill", "/IM", n, "/F"], hide).unref(); } catch {} };
 const startOllama = () => { if (!ollamaProc) ollamaProc = Bun.spawn([existsSync(OLLAMA_EXE) ? OLLAMA_EXE : "ollama", "serve"], { ...hide, env: { ...process.env, OLLAMA_HOST: "127.0.0.1:11435", OLLAMA_MODELS: join(DIR, "models") } }); };
-function quit() { // never block: fire-and-forget the cleanup, then exit (with a hard-kill watchdog)
-  setTimeout(() => { try { process.kill(process.pid, "SIGKILL"); } catch {} }, 2000);
-  try { if (ollamaProc) { ollamaProc.kill(); Bun.spawn(["taskkill", "/PID", String(ollamaProc.pid), "/T", "/F"], hide).unref(); } } catch {}
+let quitting = false;
+function quit() {
+  if (quitting) return;
+  quitting = true;
+
+  // Stop the Ollama child started by this app, then terminate this exact
+  // CardUploader process (by PID, not by image name, so a fresh launch
+  // cannot accidentally be killed along with the old instance).
+  try {
+    if (ollamaProc) {
+      ollamaProc.kill();
+      if (process.platform === "win32") {
+        Bun.spawn(["taskkill", "/PID", String(ollamaProc.pid), "/T", "/F"], hide).unref();
+      }
+    }
+  } catch {}
   if (installedNow) killByName();
-  setTimeout(() => process.exit(0), 400);
+
+  if (process.platform === "win32") {
+    try {
+      Bun.spawn(["taskkill", "/PID", String(process.pid), "/T", "/F"], hide).unref();
+    } catch {}
+  }
+  setTimeout(() => { try { process.kill(process.pid, "SIGKILL"); } catch {} }, 1500);
+  setTimeout(() => process.exit(0), 250);
 }
 const S = { step: "idle", pct: 0, msg: "", error: "" };
 const up = async () => { try { return (await fetch(OLLAMA + "/api/tags")).ok; } catch { return false; } };
@@ -192,9 +212,12 @@ function openWindow(url: string) {
   }
   Bun.spawn([process.platform === "darwin" ? "open" : "xdg-open", url]);
 }
-// Closing the app window sends /api/bye; the server quits ~5 s later unless a page pings again (reload/navigation)
-let lastPing = 0, byeAt = 0;
-setInterval(() => { const n = Date.now(); if (lastPing && (n - lastPing > 75000 || (byeAt && n - byeAt > 5000 && lastPing < byeAt))) quit(); }, 1000);
+// A close notification schedules shutdown. A fresh page heartbeat cancels it.
+let lastPing = 0;
+let shutdownTimer: ReturnType<typeof setTimeout> | null = null;
+setInterval(() => {
+  if (lastPing && Date.now() - lastPing > 75000) quit();
+}, 1000);
 
 const serve = () => Bun.serve({
   port: 3000,
@@ -205,8 +228,21 @@ const serve = () => Bun.serve({
       const HTML = { headers: { "content-type": "text/html; charset=utf-8" } };
       if (p === "/") return new Response(indexHtml, HTML);
       if (p === "/setup") return new Response(setupHtml, HTML);
-      if (p === "/api/ping") { lastPing = Date.now(); return J({}); }
-      if (p === "/api/bye") { byeAt = Date.now(); return J({}); }
+      if (p === "/api/ping") {
+        lastPing = Date.now();
+        if (shutdownTimer) {
+          clearTimeout(shutdownTimer);
+          shutdownTimer = null;
+        }
+        return J({});
+      }
+      if (p === "/api/bye") {
+        // Give sendBeacon/fetch a moment to deliver the close response, then
+        // terminate this CardUploader process so the next launch starts cleanly.
+        if (shutdownTimer) clearTimeout(shutdownTimer);
+        shutdownTimer = setTimeout(quit, 800);
+        return J({});
+      }
       if (p === "/api/setup/start") { runSetup(); return J({ ok: true }); }
       if (p === "/api/setup/state") return J({ ...S, ready: (await up()) && (await hasModel()) });
       if (p === "/api/rates") return J(rates);
